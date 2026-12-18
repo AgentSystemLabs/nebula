@@ -7,6 +7,8 @@
 #   make browser  the same isolated instance, served into a browser tab via ttyd
 #   make dev-watch  `make dev` that rebuilds on every save and relaunches the TUI in
 #                 place onto the new build; dev sessions keep running through it
+#   make dev-attach  a second TUI on the instance one of those already has up, from
+#                 another terminal or an ssh login; builds and reloads nothing
 #
 # Quitting any of them leaves the dev daemon and its sessions running, as quitting
 # a real nebula does, and the next run moves that daemon onto its own build.
@@ -74,7 +76,7 @@ DEV_RELOAD = $(DEV_ENV) $(DEBUG_BIN) reload >/dev/null || { \
 DEV_STOP_STUB = $(if $(AGENT),@$(MAKE) --no-print-directory dev-stop)
 
 .DEFAULT_GOAL := help
-.PHONY: help dev dev-watch browser dev-prep dev-seed dev-reset dev-ls dev-stop build install kill prune cycle check fmt lint test ci clean shot perf
+.PHONY: help dev dev-watch dev-attach browser dev-prep dev-seed dev-reset dev-ls dev-stop build install kill prune cycle check fmt lint test ci clean shot perf
 
 help: ## Show this help
 	@grep -hE '^[a-z][a-z-]*:.*?## ' $(MAKEFILE_LIST) \
@@ -105,6 +107,17 @@ dev-watch: dev-prep ## `make dev` that rebuilds on save and relaunches the TUI o
 		kill $$watcher 2>/dev/null; \
 		rm -f $(DEV_RUN)
 	$(DEV_STOP_STUB)
+
+# A second client of the dev daemon that is already up, for another terminal
+# or an ssh login. It skips dev-prep on purpose: no build, no reload, no run
+# pid, so the run that owns the instance is left alone. With no daemon up it
+# refuses, since the TUI would otherwise start one behind that run's back. A
+# daemon reload (dev-watch after a save outside the TUI crates) drops this
+# TUI; run it again to get back in.
+dev-attach: ## Open a second TUI on this checkout's running dev instance
+	@ps -p "$$(cat $(DEV_RUNTIME)/daemon.pid 2>/dev/null)" -o command= 2>/dev/null | grep -q 'nebula daemon' || { \
+		echo "this checkout's dev instance is not up: start it with \`make dev\` or \`make dev-watch\`" >&2; exit 1; }
+	@$(DEV_ENV) $(DEBUG_BIN)
 
 # `nebula browser` shells out to ttyd and serves *this* binary
 # (`current_exe`, not whatever `nebula` is on PATH), so the tab gets the build
