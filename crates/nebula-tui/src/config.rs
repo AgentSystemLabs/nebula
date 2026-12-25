@@ -5787,22 +5787,29 @@ mod performance_probes {
 #[cfg(test)]
 mod cache_tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt;
 
     #[test]
     fn settings_cache_observes_same_size_edits_even_when_mtime_is_restored() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
         std::fs::write(&path, r#"{"editor":"vim"}"#).unwrap();
-        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let before = std::fs::metadata(&path).unwrap();
+        let ctime = |meta: &std::fs::Metadata| (meta.ctime(), meta.ctime_nsec());
         with_config_path(path.clone(), || {
             assert_eq!(Config::load().editor, "vim");
-            std::fs::write(&path, r#"{"editor":"nvi"}"#).unwrap();
-            std::fs::File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(modified)
-                .unwrap();
+            // Many kernels stamp files from a clock that only moves every few
+            // milliseconds, so an edit this soon can keep the old ctime.
+            // Repeat it until the ctime moves, as it would for a real edit.
+            while ctime(&std::fs::metadata(&path).unwrap()) == ctime(&before) {
+                std::fs::write(&path, r#"{"editor":"nvi"}"#).unwrap();
+                std::fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(before.modified().unwrap())
+                    .unwrap();
+            }
             assert_eq!(Config::load().editor, "nvi");
         });
     }
